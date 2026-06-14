@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# mic-mute-watcher — show a blinking layer-shell overlay whenever the default
+# audio source (e.g. a Fifine K669) is muted. Stays in sync with ANY mute
+# change: the hotkey, the Plasma volume applet, or an application muting it.
+set -u
+
+OVERLAY="${XDG_CONFIG_HOME:-$HOME/.config}/mic-mute-overlay/overlay.qml"
+PATTERN="mic-mute-overlay/overlay.qml"   # unique enough to pgrep/pkill on
+
+# Short sound cues played to the default OUTPUT (so they're audible even though
+# the mic source is muted). Swap these paths for any *.oga/*.wav you like.
+SOUNDS="/usr/share/sounds/ocean/stereo"
+SOUND_MUTE="$SOUNDS/completion-fail.oga"
+SOUND_UNMUTE="$SOUNDS/completion-success.oga"
+
+LAST=""   # last known state ("muted"/"unmuted"); empty until the first sync
+
+is_muted() {
+    wpctl get-volume @DEFAULT_SOURCE@ 2>/dev/null | grep -q '\[MUTED\]'
+}
+
+play() {
+    [ -r "$1" ] || return
+    pw-play "$1" >/dev/null 2>&1 &
+    disown
+}
+
+show() {
+    pgrep -f "$PATTERN" >/dev/null 2>&1 && return   # already up
+    qml6 "$OVERLAY" >/dev/null 2>&1 &
+    disown
+}
+
+hide() {
+    pkill -f "$PATTERN" >/dev/null 2>&1 || true
+}
+
+update() {
+    local now
+    if is_muted; then now=muted; else now=unmuted; fi
+    # Keep the overlay self-healing: re-assert show/hide on every event.
+    if [ "$now" = muted ]; then show; else hide; fi
+    # Sound only on a genuine transition, and never on the startup sync.
+    if [ "$now" != "$LAST" ]; then
+        if [ -n "$LAST" ]; then
+            if [ "$now" = muted ]; then play "$SOUND_MUTE"; else play "$SOUND_UNMUTE"; fi
+        fi
+        LAST="$now"
+    fi
+}
+
+# Never leave a stray overlay behind if the watcher exits.
+trap 'hide' EXIT INT TERM
+
+update
+# React to every source/server change event from PipeWire (via the pulse shim).
+while read -r _; do
+    update
+done < <(pactl subscribe 2>/dev/null | grep --line-buffered -E "on (source|server)")

@@ -1,0 +1,13 @@
+[Unit]
+Description=Blinking overlay while the microphone is muted
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/mic-mute-watcher
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
