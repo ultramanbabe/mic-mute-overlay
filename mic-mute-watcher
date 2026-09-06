@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 # mic-mute-watcher — show a blinking layer-shell overlay whenever the default
-# audio source (e.g. a Fifine K669) is muted. Stays in sync with ANY mute
-# change: the hotkey, the Plasma volume applet, or an application muting it.
+# audio source (the Fifine K669) is muted. Stays in sync with ANY mute change:
+# the hotkey, the Plasma volume applet, or an application muting the source.
 set -u
 
 OVERLAY="${XDG_CONFIG_HOME:-$HOME/.config}/mic-mute-overlay/overlay.qml"
 PATTERN="mic-mute-overlay/overlay.qml"   # unique enough to pgrep/pkill on
+
+# Which monitor the pill appears on. By default it follows Plasma's primary
+# output; to pin it to a fixed one, drop a connector name in this file:
+#   echo DP-1 > ~/.config/mic-mute-overlay/screen
+# (Connector names are NOT stable across cable/port changes — check with
+#  `kscreen-doctor -o`. This is why the overlay can't just trust Qt's default
+#  screen, which is merely the first output KWin advertises.)
+SCREEN_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/mic-mute-overlay/screen"
 
 # Short sound cues played to the default OUTPUT (so they're audible even though
 # the mic source is muted). Swap these paths for any *.oga/*.wav you like.
@@ -25,14 +33,52 @@ play() {
     disown
 }
 
+# Connector name of the output the overlay should map to, resolved fresh on
+# every show so it survives monitor/port changes. Empty output = let Qt decide.
+target_screen() {
+    if [ -r "$SCREEN_CONF" ]; then
+        local pinned
+        pinned=$(tr -d '[:space:]' < "$SCREEN_CONF")
+        if [ -n "$pinned" ]; then printf '%s' "$pinned"; return; fi
+    fi
+    command -v kscreen-doctor >/dev/null 2>&1 || return
+    command -v jq >/dev/null 2>&1 || return
+    kscreen-doctor -j 2>/dev/null | jq -r '
+        [.outputs[] | select(.enabled)]
+        | ((map(select(.priority == 1)) | first)
+           // (sort_by(-(.size.width * .size.height)) | first))
+        | .name // empty' 2>/dev/null
+}
+
+# PIDs of overlay instances. Matching on the command line alone would also hit
+# any unrelated process that merely mentions the path (an editor, a shell
+# one-liner, this script's own launcher), so require the process to be qml6.
+overlay_pids() {
+    local pid
+    for pid in $(pgrep -x qml6 2>/dev/null); do
+        if tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF "$PATTERN"; then
+            printf '%s\n' "$pid"
+        fi
+    done
+}
+
 show() {
-    pgrep -f "$PATTERN" >/dev/null 2>&1 && return   # already up
-    qml6 "$OVERLAY" >/dev/null 2>&1 &
+    [ -n "$(overlay_pids)" ] && return   # already up
+    local screen
+    screen=$(target_screen)
+    if [ -n "$screen" ]; then
+        qml6 "$OVERLAY" -- --screen "$screen" >/dev/null 2>&1 &
+    else
+        qml6 "$OVERLAY" >/dev/null 2>&1 &
+    fi
     disown
 }
 
 hide() {
-    pkill -f "$PATTERN" >/dev/null 2>&1 || true
+    local pid
+    for pid in $(overlay_pids); do
+        kill "$pid" 2>/dev/null || true
+    done
 }
 
 update() {

@@ -22,6 +22,12 @@ if [ ${#missing[@]} -gt 0 ]; then
     echo "     (qml6 -> qt6-declarative, pactl/pw-play -> pipewire-pulse/pipewire,"
     echo "      wpctl -> wireplumber)"
 fi
+# Optional: used to work out which monitor the pill belongs on. Without them the
+# overlay still works, it just lands on whatever output the compositor picks.
+for cmd in kscreen-doctor jq; do
+    command -v "$cmd" >/dev/null 2>&1 || \
+        echo "   ~ '$cmd' not found — overlay can't follow the primary monitor"
+done
 
 echo "==> Installing files"
 install -Dm644 "$SRC/overlay.qml"             "$CFG/mic-mute-overlay/overlay.qml"

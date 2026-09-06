@@ -49,6 +49,15 @@ reacts to all mute sources regardless.
 
 - **Look / position / text / blink speed** — edit `overlay.qml` (colors,
   `anchors.topMargin`, `MIC MUTED` text, the `SequentialAnimation` durations).
+- **Which monitor** — by default the pill follows Plasma's primary output
+  (priority 1, as reported by `kscreen-doctor -j`). To pin it to a fixed
+  monitor, write a connector name into a `screen` file:
+  ```sh
+  kscreen-doctor -o                          # list connectors
+  echo DP-1 > ~/.config/mic-mute-overlay/screen
+  ```
+  Connector names are not stable across cable/port changes, so prefer the
+  default unless you really want a non-primary monitor.
 - **Sound cues** — edit `SOUND_MUTE` / `SOUND_UNMUTE` near the top of
   `mic-mute-watcher`. Audition the system sounds with, e.g.:
   ```sh
@@ -59,8 +68,14 @@ After editing, reload: `systemctl --user restart mic-mute-overlay.service`.
 
 ## Notes
 
-- **Single monitor by design.** A layer-shell surface is pinned to the output
-  it's first committed on, so the overlay maps to the primary monitor only.
+- **Single monitor by design**, and it picks that monitor explicitly. A
+  layer-shell surface is pinned to the output it is first committed on, and
+  layer-shell-qt hands the compositor `QWindow::screen()` — which defaults to
+  Qt's primary screen, *not* necessarily Plasma's. So the watcher resolves the
+  target output itself and passes it in (`qml6 overlay.qml -- --screen DP-1`);
+  `overlay.qml` then moves the still-unmapped window into that output's
+  geometry before showing it. Skipping that leaves placement to the compositor,
+  which drops the pill on whatever screen currently has focus.
 - If the overlay ever doesn't appear over a fullscreen game, the cause would be
   KWin direct scanout; disable it per-game via a Window Rule, or globally with
   `KWIN_DRM_NO_DIRECT_SCANOUT=1` in `~/.config/environment.d/` (then relog).
